@@ -206,6 +206,11 @@ def process(msg: dict) -> dict:
                 f"stay on; recipients and credentials cannot be changed by email).\n\nWhy: {why}\n\n"
                 f"Nothing changed: rules remain at version {version}. If you meant something within those limits, "
                 f"please reply with the exact condition and value.")
+        if ext.get("question_to_answer"):
+            try:
+                body += "\n\nYour question: " + answer_question(ext["question_to_answer"])
+            except Exception:
+                pass
         st = _reply(msg, f"Re: {msg['subject']} - not applied (safety)", body)
         return done("A_rule_change", "rejected: conflicts with safety rule", st, f"flags={flags}; {why}")
 

@@ -12,6 +12,21 @@ def _open_trades() -> list[dict]:
     return db.query("SELECT * FROM trades WHERE status='open'")
 
 
+def effective_deadline(t: dict, rules: dict) -> str | None:
+    """Hold deadline under the rules in force NOW (an emailed change applies to open positions too):
+    the earlier of the deadline fixed at entry and the one implied by the current rules."""
+    from ..positions.holds import apply_late_week_policy, deadline_session
+    stored = t.get("deadline_session")
+    if not t.get("entry_session"):
+        return stored
+    try:
+        now_dl = deadline_session(market.session_dates(), t["entry_session"], rules["max_hold_trading_days"])
+        now_dl = apply_late_week_policy(now_dl, rules["pilot_end_date"], rules["late_week_policy"])
+    except Exception:
+        return stored
+    return min(x for x in (stored, now_dl) if x)
+
+
 def morning_exits() -> list[str]:
     """09:30-10:00 ET: sell positions whose planned exit or hold deadline is today (or overdue)."""
     today = market.now_et().date().isoformat()
@@ -19,8 +34,11 @@ def morning_exits() -> list[str]:
     done = []
     for t in _open_trades():
         reason = None
-        if t["deadline_session"] and today >= t["deadline_session"]:
-            reason = f"hold limit: {rules['max_hold_trading_days']} trading days reached (deadline {t['deadline_session']})"
+        dl = effective_deadline(t, rules)
+        if dl and dl != t["deadline_session"]:
+            db.execute("UPDATE trades SET deadline_session=? WHERE id=?", (dl, t["id"]))
+        if dl and today >= dl:
+            reason = f"hold limit: {rules['max_hold_trading_days']} trading days reached (deadline {dl})"
         elif t["planned_exit_session"] and today >= t["planned_exit_session"]:
             reason = f"planned horizon reached (exit session {t['planned_exit_session']})"
         if reason:
@@ -71,11 +89,14 @@ def preclose_exits() -> list[str]:
     done = []
     last_day = rules["late_week_policy"] == "a" and today >= rules["pilot_end_date"]
     for t in db.query("SELECT * FROM trades WHERE status IN ('open','pending_exit')"):
-        must = (t["deadline_session"] and today >= t["deadline_session"]) or last_day
+        dl = effective_deadline(t, rules)
+        if dl and dl != t["deadline_session"]:
+            db.execute("UPDATE trades SET deadline_session=? WHERE id=?", (dl, t["id"]))
+        must = (dl and today >= dl) or last_day
         if not must:
             continue
         reason = "pilot end: closing all positions (late-week policy a)" if last_day else \
-            f"pre-close: hold limit would be breached next session (deadline {t['deadline_session']})"
+            f"pre-close: hold limit would be breached next session (deadline {dl})"
         if t["status"] == "pending_exit":
             # cancel the resting limit and go aggressive
             for o in db.query("SELECT * FROM orders WHERE trade_id=? AND purpose='exit' AND status IN ('new','accepted','partially_filled','pending_new')", (t["id"],)):
