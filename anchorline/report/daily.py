@@ -93,7 +93,18 @@ def build(now: datetime | None = None) -> tuple[str, str, str]:
         if reasons:
             L.append(f"   Why: {len(scans)} decision cycle(s) ran. Latest: {reasons[-1][:400]}")
         else:
-            L.append("   Why: no decision cycle ran in this period (market closed / before the pilot started).")
+            try:
+                nxt = market.fmt_both(datetime.fromisoformat(market.clock()["next_open"]))
+            except Exception:
+                nxt = "09:30 ET / 20:00 IST"
+            first = not db.one("SELECT id FROM reports WHERE status='sent' AND report_date<?", (today,))
+            if first:
+                L.append(f"   Why: this is the system's first report. No US trading session has run since it went live, "
+                         f"so no trade decisions were due yet. It starts trading on its own at the next open "
+                         f"({nxt}).")
+            else:
+                L.append(f"   Why: no US trading session ran since the last report (the market was closed), so no "
+                         f"trade decisions were due. Next open: {nxt}.")
     for t in opened:
         L.append(f"   BUY  {t['symbol']}  {t['qty']} @ {_money(t['entry_price'])}  ({_t(t['entry_at'])})")
         L.append(f"        Why: {t['reason'][:300]}")
