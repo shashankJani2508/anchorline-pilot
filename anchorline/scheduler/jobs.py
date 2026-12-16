@@ -59,6 +59,65 @@ def _trading_today() -> bool:
 
 # ---------------- job bodies ----------------
 
+def self_check_text(now: datetime | None = None) -> tuple[str, str, bool]:
+    """Plain-language health check of today's run so far. Returns (subject, body, all_ok)."""
+    now = now or datetime.now(timezone.utc)
+    now_et = now.astimezone(ET)
+    today = now_et.date().isoformat()
+    start_utc = datetime(now_et.year, now_et.month, now_et.day, tzinfo=ET).astimezone(timezone.utc).isoformat()
+    checks: list[tuple[str, bool, str]] = []
+
+    def last(job: str):
+        return db.one("SELECT status, started_at, detail FROM job_runs WHERE job=? AND started_at>=? ORDER BY id DESC LIMIT 1",
+                      (job, start_utc))
+
+    for job, label in (("premarket_scan", "Pre-market news scan (17:00 IST)"),
+                       ("rules_and_inbox", "Inbox and rules check (18:00 IST)"),
+                       ("daily_report", "Daily report job (18:30 IST)")):
+        r = last(job)
+        checks.append((label, bool(r and r["status"] == "ok"), r["status"] if r else "did not run"))
+
+    news = (db.one("SELECT COUNT(*) c FROM news_items WHERE fetched_at>=?", (start_utc,)) or {"c": 0})["c"]
+    checks.append(("News items fetched today", news > 0, str(news)))
+    sig = (db.one("SELECT COUNT(*) c FROM signals s JOIN news_items n ON n.id=s.news_id WHERE n.fetched_at>=?",
+                  (start_utc,)) or {"c": 0})["c"]
+    ai = db.one("SELECT COUNT(*) c, COALESCE(SUM(input_tokens+output_tokens),0) t FROM costs WHERE kind='llm' AND date_et=?",
+                (today,)) or {"c": 0, "t": 0}
+    checks.append(("AI (Gemini) calls today", ai["c"] > 0, f"{ai['c']} calls, {ai['t']:,} tokens, {sig} trade signals"))
+    rep = db.one("SELECT status, sent_at FROM reports WHERE report_date=?", (today,))
+    checks.append(("Report sent to " + get_settings().report_to, bool(rep and rep["status"] == "sent"),
+                   f"{rep['status']} at {rep['sent_at']}" if rep else "not sent"))
+    fails = db.query("SELECT job, run_key FROM job_runs WHERE status='failed' AND started_at>=?", (start_utc,))
+    checks.append(("Failed jobs today", not fails, ", ".join(f"{f['job']}" for f in fails) or "none"))
+    try:
+        from ..execute.broker import get_broker
+        acct = get_broker().account()
+        checks.append(("Alpaca paper account", acct.get("status") == "ACTIVE",
+                       f"{acct.get('status')}, equity ${float(acct.get('equity', 0)):,.2f}"))
+    except Exception as e:
+        checks.append(("Alpaca paper account", False, f"unreachable: {str(e)[:80]}"))
+
+    all_ok = all(ok for _, ok, _ in checks)
+    lines = [f"Anchorline self-check, {market.fmt_both(now)}", "",
+             "Everything is working." if all_ok else "ATTENTION: something needs a look (see FAIL lines).", ""]
+    lines += [f"[{'OK  ' if ok else 'FAIL'}] {label}: {info}" for label, ok, info in checks]
+    lines += ["", "Next: the US market opens at 20:00 IST; trading runs on its own until 02:30 IST.",
+              f"Dashboard: {get_settings().public_base_url}/karthik", "",
+              "Paper trading only (no real money). This is a learning exercise; nothing here is investment advice."]
+    subject = f"Anchorline self-check {today}: {'all OK' if all_ok else 'ATTENTION needed'}"
+    return subject, "\n".join(lines), all_ok
+
+
+def job_self_check():
+    if _today() not in market.pilot_sessions():
+        return "not a pilot day"
+    from ..mail.sender import send
+    s = get_settings()
+    subject, body, ok = self_check_text()
+    send(s.alert_to, subject, body, kind="alert")
+    return subject
+
+
 def job_premarket_scan():
     from ..analyze.classify import classify_pending
     from ..ingest.run import scan
@@ -213,6 +272,8 @@ def start() -> BackgroundScheduler:
     add("monitor", job_monitor, CronTrigger(day_of_week=wk, hour="9-16", minute="*/5", timezone=ET))
     add("after_close", job_after_close, CronTrigger(day_of_week=wk, hour=16, minute=15, timezone=ET), _today)
     add("link_check", link_check, CronTrigger(hour="*/3", minute=20, timezone=ET))
+    # 08:10 ET / 18:40 IST: the system checks its own day so far and emails the team (not Karthik).
+    add("self_check", job_self_check, CronTrigger(day_of_week=wk, hour=8, minute=10, timezone=ET), _today)
     sch.start()
     _sched = sch
     log.info("scheduler started with %d jobs", len(sch.get_jobs()))
