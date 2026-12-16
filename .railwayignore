@@ -1,0 +1,7 @@
+.env
+.venv/
+data/
+*.db*
+.pytest_cache/
+tests/
+.git/
