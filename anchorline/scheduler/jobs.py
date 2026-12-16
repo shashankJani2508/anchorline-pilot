@@ -206,7 +206,8 @@ def start() -> BackgroundScheduler:
     add("premarket_scan", job_premarket_scan, CronTrigger(day_of_week=wk, hour=6, minute=30, timezone=ET), _today)
     add("rules_and_inbox", job_mail, CronTrigger(day_of_week=wk, hour=7, minute=30, timezone=ET))
     add("mail_poll", job_mail, CronTrigger(minute="*/10", timezone=ET))
-    add("daily_report", job_report, CronTrigger(hour=8, minute=0, timezone=ET), _today)
+    # 08:00 ET, with catch-ups at 08:20 and 08:40 in case of a restart; the report is sent once per date.
+    add("daily_report", job_report, CronTrigger(hour=8, minute="0,20,40", timezone=ET), _today)
     add("morning_exits", job_morning_exits, CronTrigger(day_of_week=wk, hour=9, minute="31,45", timezone=ET))
     add("intraday_cycle", job_intraday, CronTrigger(day_of_week=wk, hour="9-15", minute="5,35", timezone=ET))
     add("monitor", job_monitor, CronTrigger(day_of_week=wk, hour="9-16", minute="*/5", timezone=ET))

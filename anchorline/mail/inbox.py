@@ -83,21 +83,27 @@ def fetch_new() -> list[dict]:
         m = imaplib.IMAP4_SSL(s.imap_host, 993, timeout=30)
         try:
             m.login(s.mail_address, s.mail_password)
-            m.select("INBOX")
-            since = (datetime.now(timezone.utc) - timedelta(days=3)).strftime("%d-%b-%Y")
-            typ, data = m.uid("search", None, f"(SINCE {since})")
-            uids = data[0].split() if data and data[0] else []
             out = []
-            for uid in uids[-200:]:
-                key = f"imap_uid_{uid.decode()}"
-                if db.kv_get(key):
+            # Karthik's mail must never be missed, so the Spam folder is read too (same allowlist rules apply).
+            for folder in ("INBOX", '"[Gmail]/Spam"'):
+                typ, _ = m.select(folder, readonly=True)
+                if typ != "OK":
                     continue
-                typ, msgdata = m.uid("fetch", uid, "(BODY.PEEK[])")
-                if typ != "OK" or not msgdata or not msgdata[0]:
-                    continue
-                parsed = parse(msgdata[0][1])
-                parsed["uid"] = uid.decode()
-                out.append(parsed)
+                since = (datetime.now(timezone.utc) - timedelta(days=3)).strftime("%d-%b-%Y")
+                typ, data = m.uid("search", None, f"(SINCE {since})")
+                uids = data[0].split() if data and data[0] else []
+                prefix = "" if folder == "INBOX" else "spam_"
+                for uid in uids[-200:]:
+                    ukey = prefix + uid.decode()
+                    if db.kv_get(f"imap_uid_{ukey}"):
+                        continue
+                    typ, msgdata = m.uid("fetch", uid, "(BODY.PEEK[])")
+                    if typ != "OK" or not msgdata or not msgdata[0]:
+                        continue
+                    parsed = parse(msgdata[0][1])
+                    parsed["uid"] = ukey
+                    parsed["folder"] = folder.strip('"')
+                    out.append(parsed)
             return out
         finally:
             try:

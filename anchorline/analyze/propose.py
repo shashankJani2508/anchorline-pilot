@@ -172,6 +172,13 @@ def decision_cycle(kind: str = "intraday") -> dict:
     macro = db.query("SELECT headline, source, published_at FROM news_items WHERE event_type='macro' ORDER BY published_at DESC LIMIT 6")
     completed = (db.one("SELECT COUNT(*) c FROM trades WHERE status='closed'") or {"c": 0})["c"]
     pilot_day, pilot_total = market.pilot_day_number(today)
+    in_flight = len(open_trades)
+    sessions_left = max(1, len([d for d in sessions if today <= d <= rules["pilot_end_date"]]))
+    still_needed = max(0, rules["min_completed_trades"] - completed - in_flight)
+    pace = (f"To reach the committee's minimum of {rules['min_completed_trades']} completed trades, about "
+            f"{still_needed / sessions_left:.1f} more new trades per remaining session ({sessions_left} incl. today) are needed. "
+            f"Propose every candidate that has a genuine, specific, checkable news catalyst; skip the rest.") if still_needed else \
+           "The completed-trade minimum is covered; only take clearly strong setups."
     lines = []
     for c in shortlisted:
         lines.append(
@@ -188,7 +195,7 @@ def decision_cycle(kind: str = "intraday") -> dict:
         f"Extra conditions from the investment head: {rules['extra_constraints'] or 'none'}\n"
         f"Portfolio: equity ${state['equity']:,.0f}, cash ${state['cash']:,.0f}, open positions {len(held)} "
         f"({', '.join(sorted(held)) or 'none'}). Completed trades so far {completed} (target {rules['min_completed_trades']}, "
-        f"but never force a low-quality trade).\n"
+        f"but never force a low-quality trade). {pace}\n"
         f"Recent macro releases: " + "; ".join(f"{m['source']}: {m['headline']}" for m in macro) + "\n\n"
         f"Candidates:\n" + "\n".join(lines)
     )
