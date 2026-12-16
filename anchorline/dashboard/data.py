@@ -112,8 +112,11 @@ def sources() -> dict:
 
 
 def emails(limit: int = 100) -> list[dict]:
+    """Pilot correspondence only: mail from the pilot address and mail the system sent to it."""
+    to = get_settings().report_to.lower()
     return db.query("SELECT id,message_id,direction,from_addr,to_addr,subject,received_at,category,action,reply_status,notes,"
-                    "rules_version_after FROM emails ORDER BY id DESC LIMIT ?", (limit,))
+                    "rules_version_after FROM emails WHERE (direction='in' AND lower(from_addr)=?) "
+                    "OR (direction='out' AND lower(to_addr)=?) ORDER BY id DESC LIMIT ?", (to, to, limit))
 
 
 def risk_status() -> dict:

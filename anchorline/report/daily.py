@@ -73,7 +73,8 @@ def build(now: datetime | None = None) -> tuple[str, str, str]:
     pending = db.query("SELECT * FROM trades WHERE status='pending_entry'")
     scans = db.query("SELECT * FROM scan_runs WHERE ts>? ORDER BY id", (since,))
     rule_changes = db.query("SELECT * FROM rules_versions WHERE created_at>? ORDER BY version", (since,))
-    emails = db.query("SELECT * FROM emails WHERE direction='in' AND processed_at>? ORDER BY id", (since,))
+    emails = db.query("SELECT * FROM emails WHERE direction='in' AND processed_at>? AND lower(from_addr)=? ORDER BY id",
+                      (since, get_settings().report_to.lower()))
     p = portfolio_numbers()
     yday = market.previous_session(today) or (now_et.date() - timedelta(days=1)).isoformat()
     cost = cost_for(yday)

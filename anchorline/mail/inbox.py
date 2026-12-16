@@ -90,7 +90,9 @@ def fetch_new() -> list[dict]:
                 if typ != "OK":
                     continue
                 since = (datetime.now(timezone.utc) - timedelta(days=3)).strftime("%d-%b-%Y")
-                typ, data = m.uid("search", None, f"(SINCE {since})")
+                # Privacy: only messages FROM the pilot address are ever downloaded, so the owner's other mail
+                # in this mailbox is never read, stored or shown.
+                typ, data = m.uid("search", None, f'(SINCE {since} FROM "{s.report_to}")')
                 uids = data[0].split() if data and data[0] else []
                 prefix = "" if folder == "INBOX" else "spam_"
                 for uid in uids[-200:]:
