@@ -1,0 +1,105 @@
+{% extends "base.html" %}
+{% block title %}Karthik - Anchorline Pilot{% endblock %}
+{% block body %}
+<div class="grid">
+  <div class="card"><div class="k">Portfolio value</div><div class="v">${{ "{:,.2f}".format(p.equity) }}</div></div>
+  <div class="card"><div class="k">P&amp;L since start</div><div class="v {{ 'good' if p.pnl>=0 else 'bad' }}">${{ "{:,.2f}".format(p.pnl) }} ({{ "{:+.2%}".format(p.pnl_pct) }})</div></div>
+  <div class="card"><div class="k">Cash</div><div class="v">${{ "{:,.0f}".format(p.cash) }}</div></div>
+  <div class="card"><div class="k">Completed trades</div><div class="v">{{ p.completed }} / {{ rules.min_completed_trades }}</div></div>
+  <div class="card"><div class="k">Win rate (vs $0)</div><div class="v">{{ "{:.0%}".format(p.win_rate) if p.win_rate is not none else "-" }}</div></div>
+  <div class="card"><div class="k">Rules in force</div><div class="v">v{{ version }}</div></div>
+</div>
+
+<h2>Equity curve vs SPY (SPY rebased to $100,000)</h2>
+<canvas id="eq" height="90"></canvas>
+<script>
+new Chart(document.getElementById('eq'), {type:'line', data:{labels:{{ curve.labels|tojson }}, datasets:[
+ {label:'Portfolio', data:{{ curve.equity|tojson }}, borderColor:'#1f4e79', pointRadius:0, tension:.2},
+ {label:'SPY (rebased)', data:{{ curve.spy|tojson }}, borderColor:'#c77700', borderDash:[5,4], pointRadius:0, tension:.2}]},
+ options:{interaction:{mode:'index',intersect:false}, scales:{y:{ticks:{callback:v=>'$'+v.toLocaleString()}}}}});
+</script>
+
+<h2>Open positions</h2>
+<div class="wrap"><table>
+<tr><th>Symbol</th><th class="num">Qty</th><th class="num">Avg entry</th><th class="num">Price</th><th class="num">Value</th><th class="num">% of portfolio</th><th class="num">Unrealized P&amp;L</th></tr>
+{% for x in p.positions %}
+<tr><td>{{ x.symbol }}</td><td class="num">{{ x.qty }}</td><td class="num">${{ "{:,.2f}".format(x.avg_entry_price|float) }}</td>
+<td class="num">{{ "$%.2f"|format(x.current_price|float) if x.current_price else "-" }}</td><td class="num">${{ "{:,.0f}".format(x.market_value|float) }}</td>
+<td class="num">{{ "{:.1%}".format((x.market_value|float)/p.equity) }}</td><td class="num {{ 'good' if (x.unrealized_pl|float)>=0 else 'bad' }}">${{ "{:,.2f}".format(x.unrealized_pl|float) }}</td></tr>
+{% else %}<tr><td colspan="7" class="small">No open positions.</td></tr>{% endfor %}
+</table></div>
+
+<h2>Every trade: reason, news, source trust at decision, rules version, outcome</h2>
+<div class="wrap"><table>
+<tr><th>#</th><th>Symbol</th><th>Status</th><th>Bought (ET / IST)</th><th>Sold</th><th>Why (thesis)</th><th>News</th><th>Source trust at decision</th><th class="num">Conf.</th><th>Rules</th><th class="num">P&amp;L</th><th class="num">vs SPY</th></tr>
+{% for t in trades %}
+<tr>
+<td>{{ t.id }}</td><td><b>{{ t.symbol }}</b><div class="small">{{ t.qty or 0 }} sh</div></td>
+<td><span class="pill">{{ t.status }}</span>{% if t.exit_reason %}<div class="small">{{ t.exit_reason }}</div>{% endif %}</td>
+<td class="small">{{ fmt(t.entry_at) }}<br>{{ "$%.2f"|format(t.entry_price) if t.entry_price else "" }}<br>deadline {{ t.deadline_session }}</td>
+<td class="small">{{ fmt(t.exit_at) }}<br>{{ "$%.2f"|format(t.exit_price) if t.exit_price else "" }}</td>
+<td style="max-width:320px">{{ t.reason }}{% if t.invalidation %}<div class="small"><i>Wrong if:</i> {{ t.invalidation }}</div>{% endif %}</td>
+<td class="small" style="max-width:260px">{% for h in t.headlines %}{{ h }}<br>{% endfor %}{% for u in t.news_urls_l %}<a href="{{ u }}" target="_blank" rel="noopener">source link {{ loop.index }}</a> {% endfor %}</td>
+<td class="small">{% for s, w in t.trust_l.items() %}{{ s }}: {{ w }}<br>{% endfor %}</td>
+<td class="num">{{ "%.2f"|format(t.confidence or 0) }}</td><td>v{{ t.rules_version }}</td>
+<td class="num {{ 'good' if (t.pnl or 0)>=0 else 'bad' }}">{{ "$%.2f"|format(t.pnl) if t.pnl is not none else "-" }}<div class="small">{{ "{:+.2%}".format(t.pnl_pct) if t.pnl_pct is not none else "" }}</div></td>
+<td class="num small">{{ "{:+.2%}".format(t.excess_ret) if t.excess_ret is not none else "-" }}</td>
+</tr>
+{% else %}<tr><td colspan="12" class="small">No trades yet.</td></tr>{% endfor %}
+</table></div>
+
+<h2>Decision log (what the system considered, and why it did or did not trade)</h2>
+<div class="wrap"><table>
+<tr><th>Time</th><th>Cycle</th><th class="num">Candidates</th><th class="num">Proposed</th><th class="num">Approved</th><th class="num">Rejected</th><th>Summary</th></tr>
+{% for s in scans %}<tr><td class="small">{{ fmt(s.ts) }}</td><td>{{ s.kind }}</td><td class="num">{{ s.candidates }}</td><td class="num">{{ s.proposals }}</td><td class="num">{{ s.approved }}</td><td class="num">{{ s.rejected }}</td><td class="small">{{ s.summary }}</td></tr>
+{% else %}<tr><td colspan="7" class="small">No decision cycles yet.</td></tr>{% endfor %}
+</table></div>
+
+<h2>Proposals rejected by the risk gate</h2>
+<div class="wrap"><table>
+<tr><th>Time</th><th>Ticker</th><th>Thesis</th><th class="num">Conf.</th><th>Failed checks</th></tr>
+{% for r in rejected %}<tr><td class="small">{{ fmt(r.created_at) }}</td><td>{{ r.ticker }}</td><td class="small">{{ r.thesis }}</td><td class="num">{{ "%.2f"|format(r.weighted_confidence or 0) }}</td><td class="small">{% for x in r.reasons_l %}{{ x }}<br>{% endfor %}</td></tr>
+{% else %}<tr><td colspan="5" class="small">None.</td></tr>{% endfor %}
+</table></div>
+
+<h2>Daily running cost</h2>
+<div class="wrap"><table>
+<tr><th>Date (ET)</th><th class="num">LLM calls</th><th class="num">Tokens in</th><th class="num">Tokens out</th><th class="num">LLM $</th><th class="num">Infrastructure $</th><th class="num">Total $</th></tr>
+{% for c in costs %}<tr><td>{{ c.date_et }}</td><td class="num">{{ c.calls }}</td><td class="num">{{ "{:,}".format(c.it or 0) }}</td><td class="num">{{ "{:,}".format(c.ot or 0) }}</td><td class="num">{{ "%.4f"|format(c.llm or 0) }}</td><td class="num">{{ "%.2f"|format(c.infra or 0) }}</td><td class="num"><b>{{ "%.2f"|format(c.total or 0) }}</b></td></tr>
+{% else %}<tr><td colspan="7" class="small">No costs recorded yet.</td></tr>{% endfor %}
+</table></div>
+<p class="small">LLM cost = tokens x list price (claude-opus-5-5 $4/$20 per million in/out tokens for trade decisions and rule changes; claude-haiku-5-5 $0.10/$0.50 for bulk news classification). Infrastructure = always-on host share per day.</p>
+
+<h2>News sources and trust</h2>
+<div class="note"><b>Learning rule (R9).</b> {{ src.formula }}. Current alpha = {{ rules.trust_alpha }}, bounds [{{ rules.trust_min }}, {{ rules.trust_max }}]. Primary sources (SEC, Fed, BLS, BEA) start at 1.2, news wires at 1.0.</div>
+<div class="wrap"><table>
+<tr><th>Source</th><th>Type</th><th>What it covers</th><th class="num">Starting trust</th><th class="num">Current trust</th></tr>
+{% for s in src.current %}<tr><td>{{ s.name }}</td><td>{{ s.kind }}</td><td class="small">{{ s.description }} <a href="{{ s.url }}" target="_blank" rel="noopener">link</a></td><td class="num">{{ "%.2f"|format(s.base_weight) }}</td><td class="num"><b>{{ "%.3f"|format(s.trust_weight) }}</b></td></tr>{% endfor %}
+</table></div>
+<h2>Trust change history</h2>
+<div class="wrap"><table>
+<tr><th>Time</th><th>Source</th><th class="num">Old</th><th class="num">New</th><th>Reason</th></tr>
+{% for h in src.history %}<tr><td class="small">{{ fmt(h.ts) }}</td><td>{{ h.source }}</td><td class="num">{{ "%.3f"|format(h.old_weight) }}</td><td class="num">{{ "%.3f"|format(h.new_weight) }}</td><td class="small">{{ h.reason }}</td></tr>
+{% else %}<tr><td colspan="5" class="small">No trust changes yet (they happen after each trade closes).</td></tr>{% endfor %}
+</table></div>
+
+<h2>Rules version history</h2>
+<div class="wrap"><table>
+<tr><th>Version</th><th>Effective</th><th>Origin</th><th>Change</th><th>Quoted instruction</th></tr>
+{% for r in history|reverse %}<tr><td>v{{ r.version }}</td><td class="small">{{ fmt(r.effective_at) }}</td><td>{{ r.origin }}</td>
+<td class="small">{{ r.change_summary }}{% for k, d in r.diff.items() %}<br><code>{{ k }}</code>: {{ d.old }} &rarr; <b>{{ d.new }}</b>{% endfor %}</td>
+<td class="small" style="max-width:340px">{{ (r.quoted_instruction or "")[:400] }}</td></tr>{% endfor %}
+</table></div>
+<details><summary class="small">Current rules (v{{ version }})</summary><pre class="small">{{ rules_json }}</pre></details>
+
+<h2>Email log</h2>
+<div class="wrap"><table>
+<tr><th>Time</th><th>Dir.</th><th>From / To</th><th>Subject</th><th>Category</th><th>Action</th><th>Reply</th></tr>
+{% for e in emails %}<tr><td class="small">{{ fmt(e.received_at) }}</td><td>{{ e.direction }}</td><td class="small">{{ e.from_addr if e.direction=='in' else e.to_addr }}</td><td class="small">{{ e.subject }}</td><td>{{ e.category }}</td><td class="small">{{ e.action }}</td><td class="small">{{ e.reply_status }}</td></tr>
+{% else %}<tr><td colspan="7" class="small">No emails yet.</td></tr>{% endfor %}
+</table></div>
+
+<h2>Risk rules</h2>
+<table>{% for name, ok, detail in risk.checks %}<tr><td>{{ name }}</td><td><span class="pill {{ 'ok' if ok else 'no' }}">{{ 'held' if ok else 'BREACH' }}</span></td><td class="small">{{ detail }}</td></tr>{% endfor %}</table>
+<p class="small">System health: <a href="/health">/health</a> &middot; JSON: <a href="/api/summary">/api/summary</a></p>
+{% endblock %}

@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Family view - Anchorline Pilot{% endblock %}
+{% block body %}
+<div class="note"><b>Assumption:</b> each of the 14 families owns an equal share (1/14, about 7.1%) of the pilot portfolio. No ownership split was provided, so this page shows one representative family's equal share.</div>
+<h2>Your family's share of the pilot</h2>
+<div class="grid">
+  <div class="card"><div class="k">What your share is worth now</div><div class="v">${{ "{:,.2f}".format(f.value) }}</div></div>
+  <div class="card"><div class="k">What it started at</div><div class="v">${{ "{:,.2f}".format(f.start) }}</div></div>
+  <div class="card"><div class="k">Gain or loss so far</div><div class="v {{ 'good' if f.pnl>=0 else 'bad' }}">{{ "+" if f.pnl>=0 else "-" }}${{ "{:,.2f}".format(f.pnl|abs) }} ({{ "{:+.2%}".format(f.pnl_pct) }})</div></div>
+  <div class="card"><div class="k">Kept as cash (not invested)</div><div class="v">${{ "{:,.2f}".format(f.cash) }}</div></div>
+</div>
+<p>In plain words: your family's slice of the practice portfolio is
+{% if f.pnl >= 0 %}up by ${{ "{:,.2f}".format(f.pnl) }}{% else %}down by ${{ "{:,.2f}".format(-f.pnl) }}{% endif %}
+since the pilot started. The system has finished {{ f.completed }} trades so far. It only buys a company after specific news about it, never puts more than a small slice into any one company, always keeps some cash aside, and sells every holding within a few days.</p>
+
+<h2>What your share holds right now</h2>
+<table>
+<tr><th>Company (ticker)</th><th class="num">Your shares</th><th class="num">Your value</th><th class="num">Gain / loss so far</th></tr>
+{% for x in f.positions %}<tr><td>{{ x.symbol }}</td><td class="num">{{ "%.3f"|format(x.qty) }}</td><td class="num">${{ "{:,.2f}".format(x.value) }}</td><td class="num {{ 'good' if x.pl>=0 else 'bad' }}">${{ "{:,.2f}".format(x.pl) }}</td></tr>
+{% else %}<tr><td colspan="4" class="small">Nothing held right now: your whole share is in cash.</td></tr>{% endfor %}
+</table>
+<p class="small">"Your shares" is your family's 1/14 portion of each holding, so it can be a fraction of a share.</p>
+{% endblock %}

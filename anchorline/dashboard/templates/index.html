@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block body %}
+<h2>Anchorline Capital: autonomous news-driven paper-trading pilot (14 to 18 Dec 2026)</h2>
+<div class="grid">
+  <div class="card"><div class="k">For the investment head</div><p><a href="/karthik"><b>Full picture</b></a>: every trade with its reason and news link, equity vs SPY, daily cost, source trust, rules history, email log.</p></div>
+  <div class="card"><div class="k">For a family point of contact</div><p><a href="/family"><b>Your family's share</b></a> of the portfolio in plain language.</p></div>
+  <div class="card"><div class="k">For the owner</div><p><a href="/anand"><b>One-screen summary</b></a>: value, return, trades, win rate, and whether the risk rules held.</p></div>
+</div>
+<p>Portfolio value <b>${{ "{:,.2f}".format(p.equity) }}</b> ({{ "{:+.2%}".format(p.pnl_pct) }}), {{ p.completed }} completed trades, rules version v{{ version }}.</p>
+{% endblock %}

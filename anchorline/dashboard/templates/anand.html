@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}Owner summary - Anchorline Pilot{% endblock %}
+{% block body %}
+<h2>How the pilot portfolio is doing</h2>
+<div class="grid">
+  <div class="card"><div class="k">Total value</div><div class="v">${{ "{:,.2f}".format(p.equity) }}</div></div>
+  <div class="card"><div class="k">Return since start</div><div class="v {{ 'good' if p.pnl>=0 else 'bad' }}">{{ "{:+.2%}".format(p.pnl_pct) }}</div><div class="small">${{ "{:,.2f}".format(p.pnl) }} on $100,000</div></div>
+  <div class="card"><div class="k">Completed trades</div><div class="v">{{ p.completed }}</div><div class="small">target {{ rules.min_completed_trades }}</div></div>
+  <div class="card"><div class="k">Win rate</div><div class="v">{{ "{:.0%}".format(p.win_rate) if p.win_rate is not none else "-" }}</div><div class="small">{{ p.wins }} winners</div></div>
+  <div class="card"><div class="k">Biggest winner</div><div class="v good">{% if p.best and p.best.pnl > 0 %}{{ p.best.symbol }} +${{ "{:,.0f}".format(p.best.pnl) }}{% else %}-{% endif %}</div></div>
+  <div class="card"><div class="k">Biggest loser</div><div class="v bad">{% if p.worst and p.worst.pnl < 0 %}{{ p.worst.symbol }} -${{ "{:,.0f}".format(-p.worst.pnl) }}{% else %}-{% endif %}</div></div>
+</div>
+<div class="note" style="margin-top:20px; {{ 'background:#e9f7ee;border-color:#9fd8b0' if risk.all_held else 'background:#fde4e1;border-color:#f3a59b' }}">
+  <b>{{ "All risk rules held." if risk.all_held else "Attention: a risk rule was breached." }}</b>
+  {% for name, ok, detail in risk.checks %}<br>{{ "&#10003;"|safe if ok else "&#10007;"|safe }} {{ name }} <span class="small">({{ detail }})</span>{% endfor %}
+</div>
+<p class="small">The pilot deliberately does not put everything into the day's hottest stock: no single company may exceed {{ "{:.0%}".format(rules.max_position_pct) }} of the portfolio, at least {{ "{:.0%}".format(rules.min_cash_buffer_pct) }} stays in cash, and each position is sold within {{ rules.max_hold_trading_days }} trading days.</p>
+{% endblock %}

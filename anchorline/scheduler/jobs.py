@@ -1,0 +1,224 @@
+"""Scheduled jobs (all times America/New_York) with idempotent run keys, retries and failure alerts."""
+from __future__ import annotations
+
+import time
+import traceback
+from datetime import datetime, timedelta, timezone
+from typing import Callable
+
+from apscheduler.schedulers.background import BackgroundScheduler
+from apscheduler.triggers.cron import CronTrigger
+
+from .. import db, market
+from ..settings import ET, get_settings
+from ..util import check_url, log
+
+
+def run_job(name: str, fn: Callable[[], object], *, run_key: str | None = None, attempts: int = 3,
+            once: bool = False) -> object:
+    """Run a job with retries/backoff. With once=True a completed run_key is never repeated (idempotent)."""
+    key = run_key or db.iso()
+    if once:
+        prev = db.one("SELECT status FROM job_runs WHERE job=? AND run_key=?", (name, key))
+        if prev and prev["status"] == "ok":
+            log.info("job %s/%s already done; skipping", name, key)
+            return None
+    db.execute("INSERT INTO job_runs(job,run_key,started_at,status,attempts) VALUES(?,?,?,?,0)"
+               " ON CONFLICT(job,run_key) DO UPDATE SET started_at=excluded.started_at, status='running'",
+               (name, key, db.iso(), "running"))
+    err = None
+    for i in range(attempts):
+        try:
+            result = fn()
+            db.execute("UPDATE job_runs SET finished_at=?, status='ok', attempts=?, detail=? WHERE job=? AND run_key=?",
+                       (db.iso(), i + 1, str(result)[:2000], name, key))
+            return result
+        except Exception as e:
+            err = e
+            log.error("job %s attempt %d failed: %s", name, i + 1, e)
+            time.sleep(min(60, 5 * 2 ** i))
+    tb = "".join(traceback.format_exception(err))[-3000:] if err else ""
+    db.execute("UPDATE job_runs SET finished_at=?, status='failed', attempts=?, detail=? WHERE job=? AND run_key=?",
+               (db.iso(), attempts, tb, name, key))
+    from ..mail.sender import alert
+    alert(f"job {name} failed", f"Job {name} ({key}) failed after {attempts} attempts.\n\n{tb}")
+    return None
+
+
+def _today() -> str:
+    return market.now_et().date().isoformat()
+
+
+def _trading_today() -> bool:
+    try:
+        return market.is_trading_day(_today())
+    except Exception as e:
+        log.warning("calendar unavailable: %s", e)
+        return datetime.now(ET).weekday() < 5
+
+
+# ---------------- job bodies ----------------
+
+def job_premarket_scan():
+    from ..analyze.classify import classify_pending
+    from ..ingest.run import scan
+    r = scan()
+    n = classify_pending()
+    return {"scan": r, "classified": n}
+
+
+def job_mail():
+    from ..mail.handler import poll_and_process
+    return poll_and_process()
+
+
+def job_report():
+    from ..report.daily import send_daily
+    today = _today()
+    s = get_settings()
+    final_day = (datetime.fromisoformat(s.pilot_end) + timedelta(days=1)).date().isoformat()
+    if not (_trading_today() and s.pilot_start <= today <= s.pilot_end) and today != final_day:
+        return "no report today"
+    return send_daily()
+
+
+def job_morning_exits():
+    if not _trading_today() or not market.is_open_now():
+        return "market closed"
+    from ..execute.orders import reconcile
+    from ..positions.exits import morning_exits
+    reconcile()
+    return morning_exits()
+
+
+def job_intraday():
+    """News re-scan + decide + execute (every 30 min in the entry window)."""
+    if not _trading_today() or not market.is_open_now():
+        return "market closed"
+    from ..analyze.classify import classify_pending
+    from ..analyze.propose import decision_cycle
+    from ..execute.orders import reconcile
+    from ..ingest.run import scan
+    reconcile()
+    scan()
+    classify_pending()
+    return decision_cycle("intraday")
+
+
+def job_monitor():
+    """Every 5 min while open: reconcile fills, stale orders, stop/take-profit, pre-close safety net."""
+    if not _trading_today() or not market.is_open_now():
+        return "market closed"
+    from ..execute.orders import manage_stale_orders, reconcile
+    from ..positions.exits import intraday_exit_checks, preclose_exits
+    reconcile()
+    manage_stale_orders()
+    out = {"exits": intraday_exit_checks()}
+    mtc = market.minutes_to_close()
+    if mtc is not None and mtc <= 15:
+        out["preclose"] = run_job("preclose", preclose_exits, run_key=f"{_today()}-{int(mtc) // 5}", attempts=2)
+    snapshot("intraday")
+    return out
+
+
+def job_after_close():
+    if not _trading_today():
+        return "not a trading day"
+    from ..execute.orders import orphan_positions, reconcile
+    from ..learn.trust import run as learn
+    reconcile()
+    changes = learn()
+    snapshot("close")
+    record_infra_cost()
+    orphans = orphan_positions()
+    if orphans:
+        from ..mail.sender import alert
+        alert("untracked positions", f"Positions without a trade record: {orphans}")
+    return {"trust_changes": changes, "orphans": orphans}
+
+
+def snapshot(kind: str = "intraday") -> dict:
+    from ..execute.broker import get_broker, last_price
+    b = get_broker()
+    acct = b.account()
+    positions = b.positions()
+    equity = float(acct["equity"])
+    spy = None
+    try:
+        spy = last_price(b.snapshot("SPY"))
+    except Exception:
+        pass
+    max_pos = max([abs(float(p["market_value"])) / equity for p in positions], default=0.0) if equity else 0.0
+    ts = db.iso()
+    db.execute("INSERT INTO portfolio_snapshot(ts,date_et,equity,cash,buying_power,long_market_value,spy_price,max_position_pct,kind)"
+               " VALUES(?,?,?,?,?,?,?,?,?)",
+               (ts, _today(), equity, float(acct["cash"]), float(acct["buying_power"]),
+                float(acct.get("long_market_value") or 0), spy, max_pos, kind))
+    for p in positions:
+        db.execute("INSERT INTO positions_snapshot(ts,symbol,qty,avg_entry,market_value,unrealized_pl) VALUES(?,?,?,?,?,?)",
+                   (ts, p["symbol"], float(p["qty"]), float(p["avg_entry_price"]), float(p["market_value"]),
+                    float(p["unrealized_pl"])))
+    return {"equity": equity, "positions": len(positions)}
+
+
+def record_infra_cost() -> None:
+    d = _today()
+    if not db.one("SELECT id FROM costs WHERE kind='infra' AND date_et=?", (d,)):
+        db.execute("INSERT INTO costs(ts,date_et,kind,model,purpose,input_tokens,output_tokens,usd) VALUES(?,?,?,?,?,?,?,?)",
+                   (db.iso(), d, "infra", "hosting", "always-on container + volume", 0, 0,
+                    get_settings().infra_cost_usd_per_day))
+
+
+def link_check() -> dict:
+    """Dashboard URLs and every news URL behind a trade must return HTTP 200."""
+    s = get_settings()
+    bad = []
+    urls = [f"{s.public_base_url}/{p}" for p in ("karthik", "family", "anand", "health")]
+    for t in db.query("SELECT news_urls FROM trades WHERE status NOT IN ('rejected')"):
+        urls.extend(db.loads(t["news_urls"], []))
+    from ..ingest.edgar import _ua
+    for u in dict.fromkeys(urls):
+        st = check_url(u, user_agent=_ua() if "sec.gov" in u else None, cache_minutes=0)
+        if st != 200:
+            bad.append(f"{u} -> {st}")
+    if bad:
+        from ..mail.sender import alert
+        alert("link check failures", "\n".join(bad))
+    return {"checked": len(urls), "bad": bad}
+
+
+# ---------------- scheduler ----------------
+
+_sched: BackgroundScheduler | None = None
+
+
+def start() -> BackgroundScheduler:
+    global _sched
+    if _sched:
+        return _sched
+    sch = BackgroundScheduler(timezone=ET, job_defaults={"coalesce": True, "max_instances": 1, "misfire_grace_time": 600})
+    wk = "mon-fri"
+
+    def add(name, fn, trigger, once_key: Callable[[], str] | None = None):
+        sch.add_job(lambda: run_job(name, fn, run_key=once_key() if once_key else None, once=bool(once_key)),
+                    trigger, id=name, name=name, replace_existing=True)
+
+    add("premarket_scan", job_premarket_scan, CronTrigger(day_of_week=wk, hour=6, minute=30, timezone=ET), _today)
+    add("rules_and_inbox", job_mail, CronTrigger(day_of_week=wk, hour=7, minute=30, timezone=ET))
+    add("mail_poll", job_mail, CronTrigger(minute="*/10", timezone=ET))
+    add("daily_report", job_report, CronTrigger(hour=8, minute=0, timezone=ET), _today)
+    add("morning_exits", job_morning_exits, CronTrigger(day_of_week=wk, hour=9, minute="31,45", timezone=ET))
+    add("intraday_cycle", job_intraday, CronTrigger(day_of_week=wk, hour="9-15", minute="5,35", timezone=ET))
+    add("monitor", job_monitor, CronTrigger(day_of_week=wk, hour="9-16", minute="*/5", timezone=ET))
+    add("after_close", job_after_close, CronTrigger(day_of_week=wk, hour=16, minute=15, timezone=ET), _today)
+    add("link_check", link_check, CronTrigger(hour="*/3", minute=20, timezone=ET))
+    sch.start()
+    _sched = sch
+    log.info("scheduler started with %d jobs", len(sch.get_jobs()))
+    return sch
+
+
+def jobs_overview() -> list[dict]:
+    if not _sched:
+        return []
+    return [{"id": j.id, "next_run": j.next_run_time.isoformat() if j.next_run_time else None} for j in _sched.get_jobs()]
