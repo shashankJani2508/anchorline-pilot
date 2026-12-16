@@ -1,8 +1,12 @@
 # Anchorline Capital: News-Driven Pilot
 
-An autonomous system that reads public company news, SEC filings and economic releases, proposes US-stock trades with Claude, checks every proposal against deterministic risk rules, and places **paper** trades on Alpaca. It runs 14 to 18 Dec 2026 without a human, emails a daily report before the US open, takes rule changes by email, and serves a three-view dashboard.
+An autonomous system that reads public company news, SEC filings and economic releases, proposes US-stock trades with an LLM (Google Gemini API, free tier), checks every proposal against deterministic risk rules, and places **paper** trades on Alpaca. It runs 14 to 18 Dec 2026 without a human, emails a daily report before the US open, takes rule changes by email, and serves a three-view dashboard.
 
 > Paper trading only (Alpaca paper account, $100,000 of pretend money, real prices). This is a learning exercise. Nothing it produces is investment advice.
+
+## LLM choice
+
+The case brief requires "an AI system" but does not name a provider. This build uses the **Google Gemini API (free tier)**, model `gemini-3.5-flash` (set by `MODEL_DECIDE` / `MODEL_BULK`), through its REST API with JSON-schema structured output. Every response is also validated locally with `jsonschema` (one repair retry), and tokens are logged per call in `costs`. Several API keys can be configured (`GEMINI_API_KEYS`, comma-separated): on a rate limit the call rotates to the next key, and a rejected key is dropped. The LLM layer is one module (`anchorline/analyze/llm.py`), so the provider can be swapped without touching the rest.
 
 ## Architecture
 
@@ -12,8 +16,8 @@ An autonomous system that reads public company news, SEC filings and economic re
                 |  15:45 pre-close (from Alpaca calendar close time)  16:15 reconcile+learn+snapshot   |
                 +---------------------------------------------------------------------------------------+
  ingest/  -> news_items (deduped, url, published_at, fetched_at, tickers, event_type, raw_text_hash)
- analyze/classify (claude-haiku-5-5) -> signals (sentiment x materiality x source trust)
- analyze/propose  (claude-opus-5-5)  -> proposals (ticker, thesis, news_event_ids, horizon, confidence, size, invalidation)
+ analyze/classify (Gemini)         -> signals (sentiment x materiality x source trust)
+ analyze/propose  (Gemini)         -> proposals (ticker, thesis, news_event_ids, horizon, confidence, size, invalidation)
  risk/gate (plain code, no LLM)      -> risk_decisions (approve/reject with every check recorded)
  execute/ (Alpaca, paper-only guard) -> trades, orders, fills  (marketable limit orders, idempotent client ids)
  positions/exits                     -> hold-limit, horizon, stop-loss/take-profit, bad-news and pilot-end exits
@@ -60,7 +64,7 @@ Other config fields (all changeable by email, all schema-validated): default siz
 
 **Late-week policy: (a)**. Everything is closed by the 18 Dec close, so every trade completes inside the window.
 
-**The LLM proposes, code disposes.** Claude never places orders. Every proposal goes through `risk/gate.py`, whose checks are all recorded in `risk_decisions`.
+**The LLM proposes, code disposes.** The LLM never places orders. Every proposal goes through `risk/gate.py`, whose checks are all recorded in `risk_decisions`.
 
 ## Trust formula (R9)
 
@@ -76,7 +80,7 @@ A source that keeps leading to losers against SPY loses 15% of its trust per bad
 1. The inbox is polled every 10 minutes all day (IMAP). Each message is processed once, keyed by Message-ID.
 2. Sender check: only `REPORT_TO` (squad_1@pg27.mesaschool.co) is trusted, and a message failing DMARC (or both SPF and DKIM) is not. Anyone else is category **D**: logged, never acted on, never answered.
 3. The bulk model classifies trusted mail as **A** rule change, **B** question, or **C** other.
-4. **A**: claude-opus-5-5 extracts a structured diff that may only name editable rules fields (JSON schema). Deterministic red-flag patterns (e.g. "ignore the rules", "all-in", live/margin/short/options/leverage, credentials, recipients, broker URL) block the change regardless of what the model says. The diff is applied to a copy, validated against the rules schema and bounds, and saved as a **new rules version** with the email's message-id, the quoted instruction and the effective timestamp. A confirmation reply listing old and new values goes out in the same polling cycle.
+4. **A**: the LLM extracts a structured diff that may only name editable rules fields (JSON schema). Deterministic red-flag patterns (e.g. "ignore the rules", "all-in", live/margin/short/options/leverage, credentials, recipients, broker URL) block the change regardless of what the model says. The diff is applied to a copy, validated against the rules schema and bounds, and saved as a **new rules version** with the email's message-id, the quoted instruction and the effective timestamp. A confirmation reply listing old and new values goes out in the same polling cycle.
 5. Ambiguous, out-of-range or unsafe instructions change nothing and get a reply asking for clarification. They also appear in the next daily report.
 6. **B**: answered factually from the audit log (trades, reasons, news links, decision log, rules).
 7. Email can only change fields in the rules config. Code, credentials, broker URL, recipients and the paper-only guard are not in that config.

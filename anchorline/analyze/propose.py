@@ -1,4 +1,4 @@
-"""Turn signals into trade proposals (claude-opus-5-5), run each through the risk gate, execute approved ones."""
+"""Turn signals into trade proposals (MODEL_DECIDE, Gemini), run each through the risk gate, execute approved ones."""
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone

@@ -54,7 +54,7 @@ app = FastAPI(title="Anchorline Pilot", lifespan=lifespan)
 def _ctx(view: str, **kw):
     version, rules = current_rules()
     return {"view": view, "now": market.fmt_both(market.now_et()), "dry_run": get_settings().dry_run,
-            "version": version, "rules": rules, **kw}
+            "version": version, "rules": rules, "model": get_settings().model_decide, **kw}
 
 
 @app.get("/", response_class=HTMLResponse)

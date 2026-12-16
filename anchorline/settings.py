@@ -60,9 +60,10 @@ class Settings:
     alpaca_base_url: str = field(default_factory=lambda: os.getenv("ALPACA_BASE_URL", PAPER_TRADING_URL))
     alpaca_data_feed: str = field(default_factory=lambda: os.getenv("ALPACA_DATA_FEED", "iex"))
 
-    anthropic_key: str = field(default_factory=lambda: os.getenv("ANTHROPIC_API_KEY", ""))
-    model_decide: str = field(default_factory=lambda: os.getenv("MODEL_DECIDE", "claude-opus-5-5"))
-    model_bulk: str = field(default_factory=lambda: os.getenv("MODEL_BULK", "claude-haiku-5-5"))
+    # Google Gemini API (free tier). Several comma-separated keys rotate on rate limits.
+    gemini_keys: list = field(default_factory=lambda: [k for k in os.getenv("GEMINI_API_KEYS", os.getenv("GEMINI_API_KEY", "")).split(",") if k.strip()])
+    model_decide: str = field(default_factory=lambda: os.getenv("MODEL_DECIDE", "gemini-3.5-flash"))
+    model_bulk: str = field(default_factory=lambda: os.getenv("MODEL_BULK", "gemini-3.5-flash"))
 
     mail_address: str = field(default_factory=lambda: os.getenv("MAIL_ADDRESS", ""))
     mail_password: str = field(default_factory=lambda: os.getenv("MAIL_APP_PASSWORD", ""))

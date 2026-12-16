@@ -68,7 +68,7 @@ new Chart(document.getElementById('eq'), {type:'line', data:{labels:{{ curve.lab
 {% for c in costs %}<tr><td>{{ c.date_et }}</td><td class="num">{{ c.calls }}</td><td class="num">{{ "{:,}".format(c.it or 0) }}</td><td class="num">{{ "{:,}".format(c.ot or 0) }}</td><td class="num">{{ "%.4f"|format(c.llm or 0) }}</td><td class="num">{{ "%.2f"|format(c.infra or 0) }}</td><td class="num"><b>{{ "%.2f"|format(c.total or 0) }}</b></td></tr>
 {% else %}<tr><td colspan="7" class="small">No costs recorded yet.</td></tr>{% endfor %}
 </table></div>
-<p class="small">LLM cost = tokens x list price (claude-opus-5-5 $4/$20 per million in/out tokens for trade decisions and rule changes; claude-haiku-5-5 $0.10/$0.50 for bulk news classification). Infrastructure = always-on host share per day.</p>
+<p class="small">LLM = Google Gemini API ({{ model }}) on the free tier, so token cost is $0; token counts are still recorded for every call. Infrastructure = always-on host share per day.</p>
 
 <h2>News sources and trust</h2>
 <div class="note"><b>Learning rule (R9).</b> {{ src.formula }}. Current alpha = {{ rules.trust_alpha }}, bounds [{{ rules.trust_min }}, {{ rules.trust_max }}]. Primary sources (SEC, Fed, BLS, BEA) start at 1.2, news wires at 1.0.</div>

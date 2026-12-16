@@ -21,6 +21,11 @@ import time
 from datetime import datetime, timedelta, timezone
 
 from anchorline import db
+
+try:
+    sys.stdout.reconfigure(encoding="utf-8")  # Windows consoles
+except Exception:
+    pass
 from anchorline.config.rules import current_rules, ensure_default_rules
 from anchorline.ingest.base import ensure_sources
 from anchorline.settings import ET, get_settings

@@ -1,4 +1,4 @@
-"""Bulk news classification with the cheaper model (claude-haiku-5-5)."""
+"""Bulk news classification with the LLM (MODEL_BULK, Gemini)."""
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
