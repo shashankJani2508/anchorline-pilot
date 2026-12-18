@@ -108,6 +108,27 @@ def self_check_text(now: datetime | None = None) -> tuple[str, str, bool]:
     return subject, "\n".join(lines), all_ok
 
 
+def startup_catchup():
+    """After a restart: resend replies that failed while SMTP was blocked, and send today's report if it is due
+    (08:00-09:30 ET on a pilot day) but has not gone out yet."""
+    try:
+        from ..mail.relay import resend_failed_replies
+        if get_settings().mail_transport == "relay":
+            log.info("resent failed replies: %s", resend_failed_replies())
+    except Exception as e:
+        log.error("resend failed replies: %s", e)
+    try:
+        now = market.now_et()
+        if _today() in market.pilot_sessions() and (8, 0) <= (now.hour, now.minute) < (9, 30):
+            if not db.one("SELECT id FROM reports WHERE report_date=? AND status='sent'", (_today(),)):
+                run_job("daily_report", job_report, run_key=_today(), once=True, attempts=2)
+            if not db.one("SELECT id FROM job_runs WHERE job='self_check' AND run_key=? AND status='ok'", (_today(),)) \
+                    and (now.hour, now.minute) >= (8, 10):
+                run_job("self_check", job_self_check, run_key=_today(), once=True, attempts=2)
+    except Exception as e:
+        log.error("startup catch-up: %s", e)
+
+
 def job_self_check():
     if _today() not in market.pilot_sessions():
         return "not a pilot day"

@@ -47,7 +47,13 @@ def send(to: str, subject: str, text: str, html: str | None = None, *, in_reply_
     try:
         if not s.mail_address or not s.mail_password:
             raise RuntimeError("mailbox credentials not configured")
-        retry(go, attempts=3, base=2.0, what="smtp send")
+        if s.mail_transport == "relay":
+            # This host blocks outbound SMTP: hand the finished message to the relay queue (sent within minutes).
+            db.execute("INSERT OR IGNORE INTO outbox(message_id,to_addr,raw,created_at,status) VALUES(?,?,?,?,?)",
+                       (mid, to, msg.as_string(), db.iso(), "queued"))
+            status = "queued for relay"
+        else:
+            retry(go, attempts=3, base=2.0, what="smtp send")
     except Exception as e:
         status = f"failed: {e}"[:200]
         log.error("email to %s failed: %s", to, e)

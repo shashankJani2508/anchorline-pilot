@@ -100,6 +100,11 @@ CREATE TABLE IF NOT EXISTS emails (
   reply_status TEXT, processed_at TEXT, notes TEXT, rules_version_after INTEGER
 );
 
+CREATE TABLE IF NOT EXISTS outbox (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, message_id TEXT UNIQUE, to_addr TEXT, raw TEXT, created_at TEXT,
+  status TEXT, attempts INTEGER DEFAULT 0, sent_at TEXT, error TEXT
+);
+
 CREATE TABLE IF NOT EXISTS costs (
   id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, date_et TEXT, kind TEXT, model TEXT, purpose TEXT,
   input_tokens INTEGER, output_tokens INTEGER, usd REAL, UNIQUE(kind, date_et, purpose, ts)

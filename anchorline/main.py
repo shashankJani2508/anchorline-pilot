@@ -45,6 +45,9 @@ async def lifespan(app: FastAPI):
             snapshot("startup")
         except Exception as e:
             log.warning("startup snapshot failed: %s", e)
+        import threading
+        from .scheduler.jobs import startup_catchup
+        threading.Thread(target=startup_catchup, daemon=True).start()
     yield
 
 
@@ -85,6 +88,23 @@ def anand(request: Request):
 def health():
     h = data.health()
     return JSONResponse(h, status_code=200 if h["db"] else 503)
+
+
+@app.get("/api/relay/outbox")
+def relay_outbox(request: Request):
+    from .mail import relay
+    if not relay.token_ok(request.headers.get("x-relay-token")):
+        return JSONResponse({"detail": "Not Found"}, status_code=404)
+    return {"messages": relay.pending()}
+
+
+@app.post("/api/relay/ack/{outbox_id}")
+async def relay_ack(outbox_id: int, request: Request):
+    from .mail import relay
+    if not relay.token_ok(request.headers.get("x-relay-token")):
+        return JSONResponse({"detail": "Not Found"}, status_code=404)
+    body = await request.json()
+    return relay.ack(outbox_id, bool(body.get("ok")), str(body.get("error", "")))
 
 
 @app.get("/api/summary")

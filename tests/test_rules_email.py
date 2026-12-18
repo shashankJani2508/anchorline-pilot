@@ -157,3 +157,21 @@ def test_dashboard_hides_non_pilot_mail():
                "VALUES('<k1>','in','squad_1@pg27.mesaschool.co','me@gmail.com','Change','2026-12-16','x')")
     subjects = [e["subject"] for e in data.emails()]
     assert "Change" in subjects and "personal stuff" not in subjects
+
+
+def test_relay_queue_and_ack(monkeypatch):
+    from anchorline import db
+    from anchorline.mail import relay, sender
+    from anchorline.settings import get_settings
+    s = get_settings()
+    monkeypatch.setattr(s, "mail_transport", "relay")
+    monkeypatch.setattr(s, "relay_token", "t0k")
+    monkeypatch.setattr(s, "mail_address", "bot@example.com")
+    monkeypatch.setattr(s, "mail_password", "x")
+    mid = sender.send(s.report_to, "Report", "hello", kind="report")
+    q = relay.pending()
+    assert len(q) == 1 and q[0]["to_addr"] == s.report_to and "hello" in q[0]["raw"]
+    assert not relay.token_ok("wrong") and relay.token_ok("t0k")
+    relay.ack(q[0]["id"], True)
+    assert relay.pending() == []
+    assert db.one("SELECT reply_status FROM emails WHERE message_id=?", (mid,))["reply_status"].startswith("sent via relay")

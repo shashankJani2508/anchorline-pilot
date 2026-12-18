@@ -27,6 +27,32 @@ def effective_deadline(t: dict, rules: dict) -> str | None:
     return min(x for x in (stored, now_dl) if x)
 
 
+def over_cap_exits(rules: dict, tolerance: float = 0.0025) -> list[str]:
+    """A per-stock cap lowered by email applies to positions already held: any position now above the cap
+    (plus a small tolerance for price moves) is sold."""
+    b = get_broker()
+    try:
+        equity = float(b.account().get("equity") or 0)
+    except Exception:
+        return []
+    if equity <= 0:
+        return []
+    pos = {p["symbol"]: p for p in b.positions()}
+    cap = float(rules["max_position_pct"])
+    done = []
+    for t in _open_trades():
+        p = pos.get(t["symbol"])
+        if not p:
+            continue
+        share = abs(float(p.get("market_value") or 0)) / equity
+        if share > cap + tolerance:
+            reason = (f"per-stock cap is now {cap:.0%} (rules changed by email); position is {share:.1%} of the "
+                      f"portfolio, so it is sold to comply")
+            orders.place_exit(t, reason)
+            done.append(f"{t['symbol']}: {reason}")
+    return done
+
+
 def morning_exits() -> list[str]:
     """09:30-10:00 ET: sell positions whose planned exit or hold deadline is today (or overdue)."""
     today = market.now_et().date().isoformat()
@@ -44,6 +70,7 @@ def morning_exits() -> list[str]:
         if reason:
             orders.place_exit(t, reason)
             done.append(f"{t['symbol']}: {reason}")
+    done += over_cap_exits(rules)
     return done
 
 
@@ -78,6 +105,7 @@ def intraday_exit_checks() -> list[str]:
         if reason:
             orders.place_exit(t, reason)
             done.append(f"{t['symbol']}: {reason}")
+    done += over_cap_exits(rules)
     return done
 
 

@@ -62,6 +62,9 @@ class Settings:
 
     # Google Gemini API (free tier). Several comma-separated keys rotate on rate limits.
     gemini_keys: list = field(default_factory=lambda: [k for k in os.getenv("GEMINI_API_KEYS", os.getenv("GEMINI_API_KEY", "")).split(",") if k.strip()])
+    # "smtp" sends directly; "relay" queues mail for the GitHub Actions relay (hosts that block outbound SMTP).
+    mail_transport: str = field(default_factory=lambda: os.getenv("MAIL_TRANSPORT", "smtp").strip().lower())
+    relay_token: str = field(default_factory=lambda: os.getenv("RELAY_TOKEN", ""))
     model_decide: str = field(default_factory=lambda: os.getenv("MODEL_DECIDE", "gemini-3.5-flash"))
     model_bulk: str = field(default_factory=lambda: os.getenv("MODEL_BULK", "gemini-3.5-flash"))
 
