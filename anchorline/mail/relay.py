@@ -20,10 +20,21 @@ def token_ok(given: str | None) -> bool:
 
 
 def pending(limit: int = 20) -> list[dict]:
+    """Queued messages, each claimed for 10 minutes so that two relays never send the same message twice.
+    A claim that is not acknowledged in time (relay crashed) returns the message to the queue."""
+    from datetime import datetime, timedelta, timezone
     allowed = get_settings().allowed_recipients()
-    rows = db.query("SELECT id, message_id, to_addr, raw FROM outbox WHERE status='queued' AND attempts<10 "
-                    "ORDER BY id LIMIT ?", (limit,))
-    return [r for r in rows if (r["to_addr"] or "").lower() in allowed]
+    stale = (datetime.now(timezone.utc) - timedelta(minutes=10)).isoformat(timespec="seconds")
+    rows = db.query("SELECT id, message_id, to_addr, raw, status FROM outbox WHERE attempts<10 AND (status='queued' OR "
+                    "(status LIKE 'claimed:%' AND substr(status, 9) < ?)) ORDER BY id LIMIT ?", (stale, limit))
+    out = []
+    for r in rows:
+        if (r["to_addr"] or "").lower() not in allowed:
+            continue
+        cur = db.execute("UPDATE outbox SET status=? WHERE id=? AND status=?", ("claimed:" + db.iso(), r["id"], r["status"]))
+        if getattr(cur, "rowcount", 1):
+            out.append({k: r[k] for k in ("id", "message_id", "to_addr", "raw")})
+    return out
 
 
 def ack(outbox_id: int, ok: bool, error: str = "") -> dict:
@@ -34,7 +45,7 @@ def ack(outbox_id: int, ok: bool, error: str = "") -> dict:
         db.execute("UPDATE outbox SET status='sent', sent_at=?, attempts=attempts+1 WHERE id=?", (db.iso(), outbox_id))
         db.execute("UPDATE emails SET reply_status=? WHERE message_id=?", (f"sent via relay {db.iso()}", row["message_id"]))
     else:
-        db.execute("UPDATE outbox SET attempts=attempts+1, error=? WHERE id=?", (error[:300], outbox_id))
+        db.execute("UPDATE outbox SET status='queued', attempts=attempts+1, error=? WHERE id=?", (error[:300], outbox_id))
         db.execute("UPDATE emails SET reply_status=? WHERE message_id=?", (f"relay retrying: {error[:150]}", row["message_id"]))
     return {"ok": True}
 

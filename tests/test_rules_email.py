@@ -175,3 +175,16 @@ def test_relay_queue_and_ack(monkeypatch):
     relay.ack(q[0]["id"], True)
     assert relay.pending() == []
     assert db.one("SELECT reply_status FROM emails WHERE message_id=?", (mid,))["reply_status"].startswith("sent via relay")
+
+
+def test_relay_claim_prevents_double_send(monkeypatch):
+    from anchorline.mail import relay, sender
+    from anchorline.settings import get_settings
+    s = get_settings()
+    for k, v in (("mail_transport", "relay"), ("mail_address", "bot@example.com"), ("mail_password", "x")):
+        monkeypatch.setattr(s, k, v)
+    sender.send(s.report_to, "R2", "body", kind="report")
+    first, second = relay.pending(), relay.pending()
+    assert len(first) == 1 and second == []
+    relay.ack(first[0]["id"], False, "temporary")
+    assert len(relay.pending()) == 1
