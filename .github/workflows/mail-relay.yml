@@ -1,0 +1,31 @@
+name: mail-relay
+
+# The live server's host blocks outbound SMTP, so it queues emails; this job sends them every 5 minutes.
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: mail-relay
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  relay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Send queued emails
+        env:
+          RELAY_URL: https://anchorline-production.up.railway.app
+          RELAY_TOKEN: ${{ secrets.RELAY_TOKEN }}
+          MAIL_ADDRESS: ${{ secrets.MAIL_ADDRESS }}
+          MAIL_APP_PASSWORD: ${{ secrets.MAIL_APP_PASSWORD }}
+        run: python scripts/relay.py
